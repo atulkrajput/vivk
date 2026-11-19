@@ -1,6 +1,7 @@
 'use client'
 
 import type { Message } from '@/types/database.types'
+import { MarkdownContent } from './MarkdownContent'
 
 interface StreamingMessageProps {
   message: Message
@@ -35,8 +36,8 @@ export function StreamingMessage({ message, isStreaming }: StreamingMessageProps
             </span>
           )}
         </div>
-        <div className="text-[14px] text-gray-200 leading-relaxed whitespace-pre-wrap break-words">
-          {message.content}
+        <div className="text-[14px] text-gray-200 leading-relaxed">
+          <MarkdownContent content={message.content} />
           {isStreaming && (
             <span className="inline-block w-0.5 h-4 bg-blue-400 ml-0.5 animate-pulse align-text-bottom" />
           )}

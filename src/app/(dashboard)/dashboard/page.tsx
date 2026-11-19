@@ -21,7 +21,7 @@ import {
 import { SubscriptionCard } from '@/components/dashboard/SubscriptionCard'
 import { UsageStats } from '@/components/dashboard/UsageStats'
 import { AccountSettings } from '@/components/dashboard/AccountSettings'
-import { ConversationsList } from '@/components/dashboard/ConversationsList'
+import { ConversationsList, normalizeConversation, type Conversation } from '@/components/dashboard/ConversationsList'
 import { PaymentHistory } from '@/components/dashboard/PaymentHistory'
 import { 
   type SubscriptionPlan, 
@@ -48,12 +48,7 @@ interface DashboardData {
     dailyLimit: number
     remainingToday: number
   }
-  conversations: Array<{
-    id: string
-    title: string
-    lastActivity: string
-    messageCount: number
-  }>
+  conversations: Conversation[]
   payments: Array<{
     id: string
     amount: number
@@ -118,7 +113,7 @@ export default function DashboardPage() {
         },
         subscription: subscriptionData.subscription,
         usage: usageData.usage,
-        conversations: conversationsData.conversations?.slice(0, 5) || [],
+        conversations: (conversationsData.conversations || []).map(normalizeConversation),
         payments: paymentsData.payments?.slice(0, 5) || []
       })
 
@@ -314,7 +309,7 @@ export default function DashboardPage() {
                   <div className="p-5">
                     {dashboardData.conversations.length > 0 ? (
                       <div className="space-y-3">
-                        {dashboardData.conversations.map((conversation) => (
+                        {dashboardData.conversations.slice(0, 5).map((conversation) => (
                           <div key={conversation.id} className="flex items-center justify-between p-3.5 rounded-xl bg-vivk-bg hover:bg-slate-100 transition-colors">
                             <div>
                               <h4 className="text-sm font-medium text-vivk-navy">{conversation.title}</h4>
@@ -322,7 +317,7 @@ export default function DashboardPage() {
                             </div>
                             <div className="text-right">
                               <p className="text-xs text-slate-400">
-                                {new Date(conversation.lastActivity).toLocaleDateString()}
+                                {conversation.lastActivity ? new Date(conversation.lastActivity).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}
                               </p>
                               <Link href={`/chat?conversation=${conversation.id}`} className="text-xs text-vivk-blue hover:text-blue-700 font-medium transition-colors">
                                 Continue
@@ -382,7 +377,7 @@ export default function DashboardPage() {
 
         {activeTab === 'conversations' && (
           <div className="animate-fade-in">
-            <ConversationsList />
+            <ConversationsList initialConversations={dashboardData.conversations} />
           </div>
         )}
 

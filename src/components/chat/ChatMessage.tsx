@@ -4,6 +4,7 @@ import { formatDistanceToNow } from 'date-fns'
 import { Sparkles, Copy, Check } from 'lucide-react'
 import { useState } from 'react'
 import type { Message } from '@/types/database.types'
+import { MarkdownContent } from './MarkdownContent'
 
 interface ChatMessageProps {
   message: Message
@@ -50,9 +51,7 @@ export function ChatMessage({ message, isUser }: ChatMessageProps) {
           <span className="text-[13px] font-medium text-slate-300">VIVK</span>
           <span className="text-[11px] text-slate-600">{formattedTime}</span>
         </div>
-        <div className="text-[14px] text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
-          {message.content}
-        </div>
+        <MarkdownContent content={message.content} className="text-[14px] text-slate-200 leading-relaxed" />
         {/* Actions */}
         <div className="flex items-center gap-2 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
           <button

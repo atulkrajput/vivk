@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/Button'
 
-interface Conversation {
+export interface Conversation {
   id: string
   title: string
   lastActivity: string
@@ -13,33 +13,46 @@ interface Conversation {
   lastMessage?: string
 }
 
-interface ConversationsListProps {
-  className?: string
+// The conversations API returns database rows (snake_case); map them to the shape the UI uses
+export function normalizeConversation(raw: any): Conversation {
+  return {
+    id: raw.id,
+    title: raw.title || 'Untitled conversation',
+    lastActivity: raw.lastActivity ?? raw.last_activity ?? raw.updated_at ?? raw.created_at,
+    messageCount: Number(raw.messageCount ?? raw.message_count ?? 0),
+    lastMessage: raw.lastMessage ?? raw.last_message ?? undefined,
+  }
 }
 
-export function ConversationsList({ className = '' }: ConversationsListProps) {
+interface ConversationsListProps {
+  className?: string
+  // Conversations the parent already loaded; shown right away instead of fetching again
+  initialConversations?: Conversation[]
+}
+
+export function ConversationsList({ className = '', initialConversations }: ConversationsListProps) {
   const router = useRouter()
-  const [conversations, setConversations] = useState<Conversation[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [conversations, setConversations] = useState<Conversation[]>(initialConversations ?? [])
+  const [isLoading, setIsLoading] = useState(!initialConversations)
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedConversations, setSelectedConversations] = useState<Set<string>>(new Set())
   const [isDeleting, setIsDeleting] = useState(false)
 
   useEffect(() => {
-    fetchConversations()
+    if (!initialConversations) fetchConversations()
   }, [])
 
   const fetchConversations = async () => {
     try {
       setIsLoading(true)
       setError(null)
-      
+
       const response = await fetch('/api/chat/conversations')
-      
+
       if (response.ok) {
         const data = await response.json()
-        setConversations(data.conversations || [])
+        setConversations((data.conversations || []).map(normalizeConversation))
       } else {
         setError('Failed to load conversations')
       }
@@ -146,6 +159,7 @@ export function ConversationsList({ className = '' }: ConversationsListProps) {
 
   const formatDate = (dateStr: string): string => {
     const date = new Date(dateStr)
+    if (isNaN(date.getTime())) return ''
     const now = new Date()
     const diffInHours = (now.getTime() - date.getTime()) / (1000 * 60 * 60)
 
