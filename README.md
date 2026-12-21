@@ -114,11 +114,11 @@ See `.env.example` for all required environment variables:
 
 ## � Admin Panel
 
-The admin panel is accessible at `/admin` and restricted to users with `@vivk.in` email addresses.
+The admin panel at `/admin` has its own login, separate from user accounts. No user session, whatever its email, can open it.
 
 **Access URL:** `https://www.vivk.in/admin`
 
-**Authentication:** Server-side check — only users whose email ends with `@vivk.in` can access the admin panel. Non-admin users are redirected to `/chat`.
+**Authentication:** `/admin/login` checks `ADMIN_EMAIL` and `ADMIN_PASSWORD_HASH` and sets a signed 8-hour cookie (`ADMIN_SESSION_SECRET`). The middleware and every admin API check it on the server. Create the values with `node scripts/hash-admin-password.js`.
 
 ### Admin Pages
 
@@ -131,11 +131,15 @@ The admin panel is accessible at `/admin` and restricted to users with `@vivk.in
 | `/admin/plans` | Plan management — edit pricing, daily message limits, AI model assignment, enable/disable plans |
 | `/admin/ai-keys` | AI key management — configure Anthropic/Groq/OpenAI keys, view usage, set monthly limits |
 | `/admin/errors` | Error & usage tracking — API error logs by severity, daily usage history (messages, tokens, active users) |
+| `/admin/chat` | Personal chat through the model router, with a model picker |
+| `/admin/usage` | Model, tokens and cost of every router request |
+| `/admin/notes` | Personal notes, including those saved through MCP |
+| `/admin/mcp` | MCP server URL, token and regenerate button |
 | `/admin/settings` | Platform settings — maintenance mode toggle, platform info |
 
 ### Admin API Endpoints
 
-All admin APIs require authentication and `@vivk.in` email verification:
+All admin APIs require the admin session cookie:
 
 - `GET /api/admin/dashboard` — Platform metrics
 - `GET /api/admin/users` — List users (supports `?search=`, `?tier=`, `?page=`)
@@ -146,17 +150,72 @@ All admin APIs require authentication and `@vivk.in` email verification:
 - `GET /api/admin/errors` — Error logs and usage history
 - `GET/POST /api/admin/maintenance` — Maintenance mode control
 
-### Adding Admin Users
+### Personal admin area (chat, usage, notes, MCP)
 
-Admin access is controlled in `src/lib/admin.ts`. To grant admin access:
+These pages need the admin login **and** one linked user account, whose chats and notes they work on. A unique key on `users.is_admin` makes a second admin account impossible.
 
-1. Add the email to the `ADMIN_EMAILS` array, or
-2. Use any email with the `@vivk.in` domain
+1. Run the migration: `mysql -u USER -p DB_NAME < sql/005_admin_area.sql`
+2. Link your account (register it first): `node scripts/set-admin-user.js you@example.com`
+3. Set `ANTHROPIC_API_KEY` and/or `GROQ_API_KEY`. The router reads keys from the environment only; keys saved under Admin > AI Keys are for the public chat.
 
-```typescript
-// src/lib/admin.ts
-const ADMIN_EMAILS = ['admin@vivk.in', 'atul@vivk.in']
-const ADMIN_DOMAIN = '@vivk.in'
+The router picks a model by manual choice, then task (code, summary), then prompt length. Models and prices are in `src/lib/admin-router/models.ts`, the rules in `route.ts` beside it. Each request is logged in `ai_request_logs`.
+
+## 🔌 MCP Server
+
+`/api/mcp` lets Claude use your VIVK data. It is part of the Next.js app, so there is nothing extra to run or host. It uses the official TypeScript MCP SDK over stateless Streamable HTTP.
+
+| Tool | What it does |
+|------|--------------|
+| `search_my_chats(query)` | Find your chats by title or message text |
+| `get_chat(id, offset?)` | Read one chat, in pages if it is long |
+| `list_notes()` | List your notes |
+| `save_note(title, body)` | Save a new note (the only tool that saves content) |
+| `ask_vivk(prompt, model?)` | Ask through the model router. Costs money and adds a usage log row; no chat is saved |
+
+### Set it up
+
+1. Finish the personal admin area steps above.
+2. Generate a secret and set it as `MCP_TOKEN_SECRET`. It must be 32+ characters and different from every other secret:
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+3. Restart or redeploy, open `/admin/mcp` and click **Show token**.
+
+The token is derived from `MCP_TOKEN_SECRET` and a version number, so it is never stored. **Regenerate token** raises the version and the old token stops working at once. Changing `MCP_TOKEN_SECRET` also revokes it.
+
+### Connect it to Claude as a custom connector
+
+Claude connects from the internet, so the site must be deployed on a public HTTPS URL. `localhost` will not work here.
+
+1. In Claude, open **Connectors**, then **Add custom connector**. On Team and Enterprise plans only an Owner can do this, and everyone in the organization would share your token, so use a personal account.
+2. Server URL: `https://www.vivk.in/api/mcp`. Copy it from `/admin/mcp`; a URL that redirects may lose the token.
+3. Choose **API key**, paste the token and send it as **Authorization: Bearer**. If the dialog has no API key option, choose **No sign-in** and add a request header named `authorization` with the value `Bearer <token>`.
+4. Click **Add**, then enable the connector in a chat.
+
+After regenerating the token, remove the connector and add it again, because Claude cannot edit saved credentials.
+
+### Test it locally
+
+```bash
+npm run dev
+curl http://localhost:3000/api/mcp \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+A missing, wrong or old token gets `401`, then `429` after five failures from one address. Claude Code can use a local server:
+
+```bash
+claude mcp add --transport http vivk http://localhost:3000/api/mcp --header "Authorization: Bearer <token>"
+```
+
+### Tests
+
+```bash
+npx jest admin-access mcp.test admin-router
+# Against a throwaway MySQL database (drops its tables):
+ADMIN_TEST_DATABASE_URL=mysql://root@localhost:3306/vivk_admin_test npx jest --forceExit admin-area.mysql
 ```
 
 ## 📊 Current Status
