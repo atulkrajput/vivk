@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
+import { getClaudeRequestOptions, getModelForTier } from '@/lib/ai-providers'
 
 export async function GET(request: NextRequest) {
   try {
@@ -30,11 +31,13 @@ export async function GET(request: NextRequest) {
           apiKey: process.env.ANTHROPIC_API_KEY,
         })
 
-        // Simple test message
+        // Simple test message, on the model the free tier uses
+        const model = getModelForTier('free', 'anthropic')
         const message = await anthropic.messages.create({
-          model: 'claude-3-haiku-20240307',
+          model,
           max_tokens: 10,
           messages: [{ role: 'user', content: 'Hello' }],
+          ...getClaudeRequestOptions(model),
         })
 
         if (message.content && message.content.length > 0) {
