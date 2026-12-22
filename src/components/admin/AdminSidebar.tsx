@@ -16,6 +16,10 @@ import {
   Shield,
   Receipt,
   TicketPercent,
+  MessageSquare,
+  Coins,
+  StickyNote,
+  Plug,
 } from 'lucide-react'
 
 interface AdminSidebarProps {
@@ -24,6 +28,10 @@ interface AdminSidebarProps {
 
 const navItems = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/admin/chat', label: 'Admin Chat', icon: MessageSquare },
+  { href: '/admin/usage', label: 'Usage & Cost', icon: Coins },
+  { href: '/admin/notes', label: 'Notes', icon: StickyNote },
+  { href: '/admin/mcp', label: 'MCP Server', icon: Plug },
   { href: '/admin/users', label: 'Users', icon: Users },
   { href: '/admin/subscriptions', label: 'Subscriptions', icon: CreditCard },
   { href: '/admin/payments', label: 'Transactions', icon: Receipt },

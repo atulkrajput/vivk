@@ -4,6 +4,14 @@
   "installCommand": "npm install",
   "framework": "nextjs",
   "functions": {
+    "src/app/api/admin/chat/route.ts": {
+      "maxDuration": 60,
+      "memory": 1024
+    },
+    "src/app/api/mcp/route.ts": {
+      "maxDuration": 60,
+      "memory": 1024
+    },
     "src/app/api/**/*.ts": {
       "maxDuration": 30,
       "memory": 1024

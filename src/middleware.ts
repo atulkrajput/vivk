@@ -41,6 +41,7 @@ export async function middleware(request: NextRequest) {
   // cron route checks "Authorization: Bearer $CRON_SECRET" itself and refuses without it.
   const isPublicApi = pathname.startsWith('/api/health') || pathname.startsWith('/api/payments/webhook') || pathname.startsWith('/api/plans')
     || pathname.startsWith('/api/cron/')
+    || pathname === '/api/mcp' // checks its own bearer token (src/lib/mcp/token.ts)
 
   // No rate limiting on auth API routes (NextAuth needs multiple calls)
   // Only rate limit non-auth API routes
