@@ -95,10 +95,11 @@ export default function AdminMcpPage() {
           <section className="vivk-card p-6">
             <h2 className="text-base font-semibold text-vivk-navy">Connect Claude</h2>
             <ol className="list-decimal pl-5 mt-3 space-y-2 text-sm text-slate-600">
-              <li>In Claude, open Connectors, then choose Add custom connector.</li>
-              <li>Paste the server URL.</li>
-              <li>Choose <strong>API key</strong>, paste the token and send it as <strong>Authorization: Bearer</strong>. If there is no API key option, choose No sign-in and add a request header named <code>authorization</code> with the value <code>Bearer</code>, a space, then the token.</li>
-              <li>After regenerating the token, remove the connector and add it again. Claude can&apos;t edit a saved token.</li>
+              <li>In Claude, open Customize, then Connectors, then choose Add custom connector.</li>
+              <li>Paste the server URL, leave the OAuth fields empty and click Add, then Connect.</li>
+              <li>Claude opens this site. Sign in to the admin panel if asked, check the request and click <strong>Allow</strong>.</li>
+              <li>For Claude Code, or where Claude offers <strong>Request headers</strong>, you can use the token instead: header <code>authorization</code>, value <code>Bearer</code>, a space, then the token.</li>
+              <li><strong>Regenerate token</strong> cuts off every connection, OAuth ones included. Then connect again.</li>
             </ol>
           </section>
         </div>
