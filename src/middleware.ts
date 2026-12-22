@@ -46,6 +46,16 @@ export async function middleware(request: NextRequest) {
     // Claude's servers with no session. Approving a client stays under /api/admin/.
     || pathname.startsWith('/api/oauth/')
 
+  // OAuth registration and token exchange are public, so they get their own limit
+  if (pathname === '/api/oauth/register' || pathname === '/api/oauth/token') {
+    if (!checkRateLimit(`${clientIP}:oauth`, 30, 60000)) {
+      return NextResponse.json(
+        { error: 'temporarily_unavailable', error_description: 'Too many requests. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': '60' } }
+      )
+    }
+  }
+
   // No rate limiting on auth API routes (NextAuth needs multiple calls)
   // Only rate limit non-auth API routes
   if (pathname.startsWith('/api/') && !isAuthApi && !isPublicApi) {

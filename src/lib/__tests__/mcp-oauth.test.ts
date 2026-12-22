@@ -3,7 +3,8 @@
 // client; codes need PKCE; tokens only reach the owner's data and die with "Regenerate token".
 const jar = new Map<string, string>()
 jest.mock('next/headers', () => ({ cookies: async () => ({ get: (name: string) => (jar.has(name) ? { name, value: jar.get(name) } : undefined) }) }))
-jest.mock('@/lib/redis', () => ({ redis: null }))
+let mockRedis: { set: jest.Mock } | null = null
+jest.mock('@/lib/redis', () => ({ get redis() { return mockRedis } }))
 jest.mock('@/lib/db', () => ({ rawQuery: jest.fn() }))
 
 import crypto from 'crypto'
@@ -33,6 +34,7 @@ beforeEach(() => {
   process.env.ADMIN_EMAIL = ADMIN
   process.env.ADMIN_SESSION_SECRET = 'a'.repeat(40)
   version = null
+  mockRedis = null
   ip++
   db.mockReset()
   db.mockImplementation(async (sql: string) => {
@@ -75,7 +77,15 @@ async function approveCode(clientId: string, challenge: string, decision = 'appr
     client_id: clientId, redirect_uri: CALLBACK, response_type: 'code', code_challenge: challenge,
     code_challenge_method: 'S256', state: 'st-1', decision,
   }, { origin: BASE }))
-  return { res, location: new URL(res.headers.get('location') || 'about:blank') }
+  return { res, location: await locationOf(res) }
+}
+
+/** Where the approve page sends the browser: a same-origin page with a meta refresh, not a 303 */
+async function locationOf(res: Response): Promise<URL> {
+  if (res.status !== 200) return new URL('about:blank')
+  const html = await res.text()
+  const href = html.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]
+  return new URL((href || 'about:blank').replace(/&#38;/g, '&'))
 }
 
 const exchange = (values: Record<string, string>) => token.POST(formPost('/api/oauth/token', values))
@@ -126,7 +136,8 @@ describe('authorization and tokens', () => {
     const { verifier, challenge } = pkce()
     await signIn()
     const { res, location } = await approveCode(client.client_id, challenge)
-    expect(res.status).toBe(303)
+    expect(res.status).toBe(200) // a same-origin page, since form-action blocks a 303 to claude.ai
+    expect(res.headers.get('location')).toBeNull()
     expect(location.origin + location.pathname).toBe(CALLBACK)
     expect(location.searchParams.get('state')).toBe('st-1')
     const code = location.searchParams.get('code')!
@@ -180,7 +191,47 @@ describe('authorization and tokens', () => {
     const foreign = await approve.POST(formPost('/api/admin/oauth/approve', { client_id: client.client_id, redirect_uri: 'https://evil.example/cb', response_type: 'code', code_challenge: pkce().challenge, code_challenge_method: 'S256', decision: 'approve' }))
     expect(foreign.status).toBe(400)
     const plain = await approve.POST(formPost('/api/admin/oauth/approve', { client_id: client.client_id, redirect_uri: CALLBACK, response_type: 'code', code_challenge: 'x'.repeat(43), code_challenge_method: 'plain', decision: 'approve' }))
-    expect(new URL(plain.headers.get('location')!).searchParams.get('error')).toBe('invalid_request')
+    expect((await locationOf(plain)).searchParams.get('error')).toBe('invalid_request')
+  })
+
+  it('only sends a client back to a redirect it registered', async () => {
+    await signIn()
+    const { body: client } = await registerClient()
+    const other = await approve.POST(formPost('/api/admin/oauth/approve', { client_id: client.client_id, redirect_uri: 'http://localhost:53211/callback', response_type: 'code', code_challenge: pkce().challenge, code_challenge_method: 'S256', decision: 'approve' }))
+    expect(other.status).toBe(400)
+    const { location } = await approveCode(client.client_id, pkce().challenge)
+    expect(location.origin + location.pathname).toBe(CALLBACK)
+  })
+
+  it('answers server_error, not invalid_grant, when Redis or the database fails', async () => {
+    const { body: client } = await registerClient()
+    const { verifier, challenge } = pkce()
+    await signIn()
+    const code = (await approveCode(client.client_id, challenge)).location.searchParams.get('code')!
+    const base = { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: CALLBACK, client_id: client.client_id }
+
+    mockRedis = { set: jest.fn().mockRejectedValue(new Error('redis down')) }
+    const redisDown = await exchange(base)
+    expect(redisDown.status).toBe(500)
+    expect((await redisDown.json()).error).toBe('server_error')
+
+    mockRedis = null
+    db.mockImplementation(async (sql: string) => { if (sql.includes('mcp_token_state')) throw new Error('db down'); return [] })
+    const dbDown = await exchange(base)
+    expect(dbDown.status).toBe(500)
+    expect((await dbDown.json()).error).toBe('server_error')
+  })
+
+  it('allows each code only once when Redis is set up', async () => {
+    const used = new Set<string>()
+    mockRedis = { set: jest.fn(async (key: string) => (used.has(key) ? null : (used.add(key), 'OK'))) }
+    const { body: client } = await registerClient()
+    const { verifier, challenge } = pkce()
+    await signIn()
+    const code = (await approveCode(client.client_id, challenge)).location.searchParams.get('code')!
+    const base = { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: CALLBACK, client_id: client.client_id }
+    expect((await exchange(base)).status).toBe(200)
+    expect((await exchange(base)).status).toBe(400)
   })
 
   it('refuses a code with the wrong verifier, client or redirect', async () => {

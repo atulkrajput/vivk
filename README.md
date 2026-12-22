@@ -187,7 +187,7 @@ The token is derived from `MCP_TOKEN_SECRET` and a version number, so it is neve
 
 Claude connects from the internet, so the site must be deployed on a public HTTPS URL. `localhost` will not work here.
 
-Claude signs in with OAuth, which the app serves itself (`src/lib/mcp/oauth.ts`): discovery at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, client registration at `/api/oauth/register`, consent at `/admin/oauth/authorize` (needs the admin login) and tokens at `/api/oauth/token`. It is stateless, so it needs no tables. Codes and refresh tokens are single-use when Upstash Redis is set; without it they still expire (codes in 5 minutes) and need PKCE.
+Claude signs in with OAuth, which the app serves itself (`src/lib/mcp/oauth.ts`): discovery at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, client registration at `/api/oauth/register`, consent at `/admin/oauth/authorize` (needs the admin login) and tokens at `/api/oauth/token`. It is stateless, so it needs no tables. Codes and refresh tokens are single-use when Upstash Redis is set. Without Redis, a code expires in 5 minutes and can only be redeemed with its PKCE verifier, but a refresh token stays reusable until it expires (30 days) or you click Regenerate token, so set Redis in production. Registration and token exchange are rate-limited per IP.
 
 1. In Claude, open **Customize > Connectors**, then **Add custom connector**. On Team and Enterprise plans everyone in the organization would reach your data, so use a personal account.
 2. Server URL: `https://www.vivk.in/api/mcp`. Copy it from `/admin/mcp`, because the URL must match the host exactly. Leave the OAuth client ID and secret empty.

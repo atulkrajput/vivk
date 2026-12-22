@@ -17,7 +17,7 @@ export const SCOPE = 'mcp'
 const CODE_TTL_SECONDS = 5 * 60
 export const ACCESS_TTL_SECONDS = 60 * 60
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60
-const CLIENT_ID_FORMAT = /^vc_[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/
+const CLIENT_ID_FORMAT = /^vc_[A-Za-z0-9_-]{16,2048}\.[A-Za-z0-9_-]{22}$/
 
 type TokenUse = 'code' | 'access' | 'refresh'
 
@@ -82,25 +82,38 @@ export function isAllowedRedirectUri(value: unknown): value is string {
   return url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/callback'
 }
 
-function clientSignature(key: Buffer, nonce: string): string {
-  return crypto.createHmac('sha256', key).update(nonce).digest('base64url').slice(0, 22)
+function clientSignature(key: Buffer, payload: string): string {
+  return crypto.createHmac('sha256', key).update(payload).digest('base64url').slice(0, 22)
 }
 
-/** A client id we signed, so no registry table is needed */
-export function issueClientId(): string | null {
+/**
+ * A client id we signed, so no registry table is needed. It carries the redirect URIs the
+ * client registered, so an authorization request can only use one of those.
+ */
+export function issueClientId(redirectUris: string[]): string | null {
   const key = keyFor('client')
   if (!key) return null
-  const nonce = crypto.randomBytes(16).toString('base64url')
-  return `vc_${nonce}.${clientSignature(key, nonce)}`
+  const payload = Buffer.from(JSON.stringify({ n: crypto.randomBytes(9).toString('base64url'), r: redirectUris })).toString('base64url')
+  return `vc_${payload}.${clientSignature(key, payload)}`
+}
+
+/** The redirect URIs a client id we signed was registered with, or null if we didn't sign it */
+export function clientRedirectUris(value: unknown): string[] | null {
+  if (typeof value !== 'string' || !CLIENT_ID_FORMAT.test(value)) return null
+  const key = keyFor('client')
+  if (!key) return null
+  const [payload, signature] = value.slice(3).split('.')
+  if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(clientSignature(key, payload)))) return null
+  try {
+    const { r } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { r?: unknown }
+    return Array.isArray(r) && r.every(uri => typeof uri === 'string') ? r : null
+  } catch {
+    return null
+  }
 }
 
 export function isValidClientId(value: unknown): value is string {
-  if (typeof value !== 'string' || !CLIENT_ID_FORMAT.test(value)) return false
-  const key = keyFor('client')
-  if (!key) return false
-  const [nonce, signature] = value.slice(3).split('.')
-  const expected = clientSignature(key, nonce)
-  return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+  return clientRedirectUris(value) !== null
 }
 
 // --- Signed codes and tokens -----------------------------------------------------------------
@@ -132,35 +145,33 @@ interface Verified extends Claims { jti: string; exp: number }
 async function verify(use: TokenUse, token: string, urls: OAuthUrls): Promise<Verified | null> {
   const key = keyFor('jwt')
   if (!key || token.split('.').length !== 3) return null
+  let payload
   try {
-    const { payload } = await jwtVerify(token, key, {
+    ({ payload } = await jwtVerify(token, key, {
       issuer: urls.origin,
       audience: use === 'access' ? urls.resource : urls.origin,
       algorithms: ['HS256'],
-    })
-    if (payload.use !== use || typeof payload.sub !== 'string' || typeof payload.ver !== 'number'
-      || typeof payload.client_id !== 'string' || typeof payload.jti !== 'string' || typeof payload.exp !== 'number') return null
-    // A regenerated MCP token revokes every code and token issued before it
-    if ((await getTokenState(payload.sub)).version !== payload.ver) return null
-    return payload as unknown as Verified
+    }))
   } catch {
-    return null
+    return null // bad signature, expired, or wrong issuer or audience
   }
+  if (payload.use !== use || typeof payload.sub !== 'string' || typeof payload.ver !== 'number'
+    || typeof payload.client_id !== 'string' || typeof payload.jti !== 'string' || typeof payload.exp !== 'number') return null
+  // A regenerated MCP token revokes every code and token issued before it. A database error here
+  // is thrown, not treated as a bad token, so callers answer "server error" and Claude retries.
+  if ((await getTokenState(payload.sub)).version !== payload.ver) return null
+  return payload as unknown as Verified
 }
 
 /**
  * Codes and used refresh tokens are single-use when Redis is configured. Without it they still
- * expire quickly, and PKCE stops anyone who sees a code from redeeming it.
+ * expire quickly, and PKCE stops anyone who sees a code from redeeming it. A Redis error is
+ * thrown, so no token is issued while the check can't run.
  */
 async function claimOnce(jti: string, exp: number): Promise<boolean> {
   if (!redis) return true
   const ttl = Math.max(1, exp - Math.floor(Date.now() / 1000))
-  try {
-    return (await redis.set(`mcp_oauth_used:${jti}`, '1', { nx: true, ex: ttl })) === 'OK'
-  } catch (error) {
-    console.error('OAuth single-use check failed:', error)
-    return true
-  }
+  return (await redis.set(`mcp_oauth_used:${jti}`, '1', { nx: true, ex: ttl })) === 'OK'
 }
 
 export function issueCode(claims: Required<Pick<Claims, 'sub' | 'ver' | 'client_id' | 'redirect_uri' | 'code_challenge'>>, urls: OAuthUrls) {
@@ -253,8 +264,11 @@ type Params = { get(name: string): string | null }
 export function parseAuthorizeRequest(params: Params, urls: OAuthUrls): AuthorizeParse {
   const clientId = params.get('client_id')
   const redirectUri = params.get('redirect_uri')
-  if (!isValidClientId(clientId)) return { ok: false, redirect: false, description: 'Unknown client. Add the connector again in Claude.' }
-  if (!isAllowedRedirectUri(redirectUri)) return { ok: false, redirect: false, description: 'This redirect address is not allowed.' }
+  const registered = clientRedirectUris(clientId)
+  if (!registered || !clientId) return { ok: false, redirect: false, description: 'Unknown client. Add the connector again in Claude.' }
+  if (!isAllowedRedirectUri(redirectUri) || !registered.includes(redirectUri)) {
+    return { ok: false, redirect: false, description: 'This redirect address is not allowed.' }
+  }
 
   const state = params.get('state')
   const fail = (error: string, description: string): AuthorizeParse => ({ ok: false, redirect: true, redirectUri, state, error, description })

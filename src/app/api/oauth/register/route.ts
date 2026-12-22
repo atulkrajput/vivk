@@ -16,14 +16,14 @@ export async function POST(request: NextRequest) {
   if (!Array.isArray(redirectUris) || redirectUris.length === 0 || redirectUris.length > 10) {
     return registrationError('redirect_uris must list 1 to 10 URLs')
   }
-  if (!redirectUris.every(isAllowedRedirectUri)) {
+  if (!redirectUris.every(uri => isAllowedRedirectUri(uri) && uri.length <= 200)) {
     return registrationError('Only Claude callback URLs can be registered')
   }
   if (body?.token_endpoint_auth_method && body.token_endpoint_auth_method !== 'none') {
     return NextResponse.json({ error: 'invalid_client_metadata', error_description: 'Only public clients (token_endpoint_auth_method "none") are supported' }, { status: 400 })
   }
 
-  const clientId = issueClientId()
+  const clientId = issueClientId(redirectUris as string[])
   if (!clientId) return NextResponse.json({ error: 'temporarily_unavailable', error_description: 'MCP is not configured' }, { status: 503 })
 
   return NextResponse.json({
