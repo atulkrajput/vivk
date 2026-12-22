@@ -9,7 +9,7 @@ import { getOwner, type Owner } from '@/lib/admin-area/owner'
 const PREFIX = 'vivk_mcp_'
 const TOKEN_FORMAT = /^vivk_mcp_[A-Za-z0-9_-]{43}$/
 
-function getSecret(): string | null {
+export function getMcpSecret(): string | null {
   const secret = process.env.MCP_TOKEN_SECRET?.trim()
   if (!secret || secret.length < 32) return null
   if ([process.env.NEXTAUTH_SECRET, process.env.ADMIN_SESSION_SECRET].some(other => other?.trim() === secret)) return null
@@ -17,7 +17,7 @@ function getSecret(): string | null {
 }
 
 export function isMcpConfigured(): boolean {
-  return getSecret() !== null
+  return getMcpSecret() !== null
 }
 
 export function deriveToken(secret: string, userId: string, version: number): string {
@@ -32,7 +32,7 @@ export async function getTokenState(userId: string): Promise<{ version: number; 
 }
 
 export async function getCurrentToken(userId: string): Promise<string | null> {
-  const secret = getSecret()
+  const secret = getMcpSecret()
   return secret ? deriveToken(secret, userId, (await getTokenState(userId)).version) : null
 }
 

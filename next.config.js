@@ -151,8 +151,16 @@ const nextConfig = {
     ] : []
   },
   
+  // OAuth discovery for the MCP server (src/lib/mcp/oauth.ts). Claude reads these at the
+  // site root, so they map onto API routes.
   async rewrites() {
-    return []
+    return [
+      { source: '/.well-known/oauth-protected-resource', destination: '/api/oauth/resource-metadata' },
+      { source: '/.well-known/oauth-protected-resource/:path*', destination: '/api/oauth/resource-metadata' },
+      { source: '/.well-known/oauth-authorization-server', destination: '/api/oauth/server-metadata' },
+      { source: '/.well-known/oauth-authorization-server/:path*', destination: '/api/oauth/server-metadata' },
+      { source: '/.well-known/openid-configuration', destination: '/api/oauth/server-metadata' },
+    ]
   }
 }
 

@@ -67,7 +67,7 @@ describe('MCP token check', () => {
   ])('rejects %s', async (_name, header) => {
     const res = await rpc(listTools, header)
     expect(res.status).toBe(401)
-    expect(res.headers.get('www-authenticate')).toBe('Bearer')
+    expect(res.headers.get('www-authenticate')).toBe('Bearer resource_metadata="https://www.vivk.in/.well-known/oauth-protected-resource/api/mcp", scope="mcp"')
   })
 
   it('does not read a token from the URL', async () => {

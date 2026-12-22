@@ -42,6 +42,9 @@ export async function middleware(request: NextRequest) {
   const isPublicApi = pathname.startsWith('/api/health') || pathname.startsWith('/api/payments/webhook') || pathname.startsWith('/api/plans')
     || pathname.startsWith('/api/cron/')
     || pathname === '/api/mcp' // checks its own bearer token (src/lib/mcp/token.ts)
+    // OAuth discovery, client registration and token exchange for the MCP server, called by
+    // Claude's servers with no session. Approving a client stays under /api/admin/.
+    || pathname.startsWith('/api/oauth/')
 
   // No rate limiting on auth API routes (NextAuth needs multiple calls)
   // Only rate limit non-auth API routes
@@ -76,7 +79,8 @@ export async function middleware(request: NextRequest) {
       )
     }
     const adminLoginUrl = new URL('/admin/login', request.url)
-    adminLoginUrl.searchParams.set('next', pathname)
+    // Keep the query so /admin/oauth/authorize comes back with its OAuth request intact
+    adminLoginUrl.searchParams.set('next', pathname + request.nextUrl.search)
     return NextResponse.redirect(adminLoginUrl)
   }
 
