@@ -3,8 +3,8 @@ jest.mock('@/lib/db', () => ({ rawQuery: jest.fn(async () => []) }))
 jest.mock('@/lib/admin-router/providers', () => ({ configuredProviders: jest.fn(() => ['anthropic', 'groq']), streamModel: jest.fn() }))
 
 import { rawQuery } from '@/lib/db'
-import { askRouter, runRouter, trimHistory, type RouterResult } from '@/lib/admin-router'
-import { calculateCost, getRouterModel } from '@/lib/admin-router/models'
+import { askRouter, getRouterModels, runRouter, trimHistory, weakAnswerReason, type RouterResult } from '@/lib/admin-router'
+import { calculateCost, getLocalModel, getRouterModel } from '@/lib/admin-router/models'
 import { detectTask, pickRoute } from '@/lib/admin-router/route'
 import { streamModel } from '@/lib/admin-router/providers'
 import { likePattern, pageMessages, snippetAround } from '@/lib/admin-area/chats'
@@ -143,5 +143,118 @@ describe('chat helpers', () => {
       offset = nextOffset
     }
     expect(seen).toEqual(messages.map(m => m.content))
+  })
+})
+
+describe('cheap tier and fallback', () => {
+  const env = process.env
+  beforeEach(() => { process.env = { ...env } })
+  afterAll(() => { process.env = env })
+  const setLocal = () => Object.assign(process.env, { ROUTER_LOCAL_BASE_URL: 'http://localhost:11434/v1', ROUTER_LOCAL_MODEL: 'qwen2.5:7b' })
+
+  it('sets a fallback only on the cheap tier picked automatically', () => {
+    expect(pickRoute(user('Good morning'), both).fallback?.id).toBe('claude-sonnet-5-6')
+    expect(pickRoute(user(CHAT), both).fallback).toBeUndefined()
+    expect(pickRoute(user('Write a Python function'), both).fallback).toBeUndefined()
+    expect(pickRoute(user('Good morning'), both, 'claude-haiku-5-5').fallback).toBeUndefined()
+  })
+
+  it('lets env pick the cheap model, including a local one', () => {
+    setLocal()
+    process.env.ROUTER_CHEAP_MODEL = 'local'
+    const route = pickRoute(user('Good morning'), ['anthropic', 'local'])
+    expect([route.model.id, route.model.provider, route.fallback?.id]).toEqual(['qwen2.5:7b', 'local', 'claude-sonnet-5-6'])
+    expect(getRouterModels().map(m => m.id)).toContain('qwen2.5:7b')
+    expect(calculateCost(route.model, 1_000_000, 1_000_000)).toBe(0)
+  })
+
+  it('ignores an unknown env model and a local model that is not set up', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    process.env.ROUTER_CHEAP_MODEL = 'gpt-99'
+    expect(pickRoute(user('Good morning'), both).model.id).toBe('claude-haiku-5-5')
+    process.env.ROUTER_CHEAP_MODEL = 'local'
+    expect(pickRoute(user('Good morning'), both).model.id).toBe('claude-haiku-5-5')
+    expect(getLocalModel()).toBeUndefined()
+    warn.mockRestore()
+  })
+
+  it('routes everything to the local model when it is the only one, with no fallback', () => {
+    setLocal()
+    for (const prompt of ['Good morning', CHAT, 'Write a Python function']) {
+      const route = pickRoute(user(prompt), ['local'])
+      expect([route.model.id, route.fallback]).toEqual(['qwen2.5:7b', undefined])
+    }
+  })
+
+  it('can turn the fallback off or point it at another model', () => {
+    process.env.ROUTER_FALLBACK = 'off'
+    expect(pickRoute(user('Good morning'), both).fallback).toBeUndefined()
+    process.env.ROUTER_FALLBACK = ''
+    process.env.ROUTER_FALLBACK_MODEL = 'claude-opus-5-6'
+    expect(pickRoute(user('Good morning'), both).fallback?.id).toBe('claude-opus-5-6')
+  })
+
+  it.each([
+    [{ text: '', status: 'error' }, 'error'],
+    [{ text: '', status: 'refused' }, 'refused'],
+    [{ text: 'par', status: 'aborted', timedOut: true }, 'too slow'],
+    [{ text: 'par', status: 'aborted' }, null],
+    [{ text: '   ' }, 'empty'],
+    [{ text: 'Long answer', notice: 'The answer reached the length limit and was cut off.' }, 'cut off'],
+    [{ text: "I'm not sure about that, sorry." }, 'gave up'],
+    [{ text: 'As an AI, I cannot browse the web.' }, 'gave up'],
+    [{ text: 'I can’t help with live prices.' }, 'gave up'],
+    [{ text: Array(8).fill('The same line again and again').join('\n') }, 'repetitive'],
+    [{ text: 'Yes.', prompt: 'Can you explain how GST input credit works for a small proprietorship in India?' }, 'too short'],
+    [{ text: 'Hi! How can I help?', prompt: 'Good morning' }, null],
+    [{ text: 'Paris has been the capital of France for centuries. '.repeat(7) + "I'm not sure of the exact year it began." }, null],
+  ])('judges cheap answers (%#)', (partial: any, reason) => {
+    const { prompt = 'Good morning', ...rest } = partial
+    expect(weakAnswerReason({ text: '', status: 'success', notice: null, timedOut: false, ...rest }, prompt)).toBe(reason)
+  })
+})
+
+describe('runRouter fallback', () => {
+  const stream = streamModel as jest.Mock
+  const request = { userId: 'u1', source: 'admin_chat' as const, messages: user('Good morning') }
+  const rows = () => (rawQuery as jest.Mock).mock.calls.map(([, p]) => ({ model: p[5], reason: p[7], cost: Number(p[11]), status: p[13], error: p[14] }))
+  beforeEach(() => (rawQuery as jest.Mock).mockClear())
+
+  it('retries a weak cheap answer on the bigger model without showing the weak one', async () => {
+    stream.mockImplementation(async function* (model: { id: string }) {
+      yield { type: 'usage', inputTokens: 1000, outputTokens: 100 }
+      if (model.id === 'claude-haiku-5-5') yield { type: 'text', text: "I don't know." }
+      else { yield { type: 'text', text: 'Good ' }; yield { type: 'text', text: 'morning!' } }
+    })
+    const events = []
+    for await (const event of runRouter(request)) events.push(event)
+    expect(events.filter(e => e.type === 'route').map((e: any) => [e.route.model.id, e.route.reason]))
+      .toEqual([['claude-haiku-5-5', 'length'], ['claude-sonnet-5-6', 'fallback']])
+    expect(events.filter(e => e.type === 'text').map((e: any) => e.text)).toEqual(['Good ', 'morning!'])
+    const done = events.at(-1) as any
+    expect([done.result.text, done.result.model.id]).toEqual(['Good morning!', 'claude-sonnet-5-6'])
+    expect(rows().map(r => [r.model, r.reason, r.error])).toEqual([
+      ['claude-haiku-5-5', 'length', 'Retried on claude-sonnet-5-6: gave up'],
+      ['claude-sonnet-5-6', 'fallback', null],
+    ])
+    expect(done.result.costUsd).toBeCloseTo(rows()[0].cost + rows()[1].cost)
+  })
+
+  it('keeps a good cheap answer and calls one model', async () => {
+    stream.mockReset()
+    stream.mockImplementation(async function* () { yield { type: 'text', text: 'Good morning! How can I help?' } })
+    const texts: string[] = []
+    for await (const event of runRouter(request)) if (event.type === 'text') texts.push(event.text)
+    expect(texts).toEqual(['Good morning! How can I help?'])
+    expect(stream).toHaveBeenCalledTimes(1)
+    expect(rows()).toHaveLength(1)
+  })
+
+  it('does not retry when the user stops the request', async () => {
+    stream.mockReset()
+    const abort = new AbortController()
+    stream.mockImplementation(async function* () { yield { type: 'text', text: 'par' }; abort.abort(); throw new Error('aborted') })
+    for await (const event of runRouter({ ...request, signal: abort.signal })) void event
+    expect(stream).toHaveBeenCalledTimes(1)
   })
 })

@@ -160,6 +160,18 @@ These pages need the admin login **and** one linked user account, whose chats an
 
 The router picks a model by manual choice, then task (code, summary), then prompt length. Models and prices are in `src/lib/admin-router/models.ts`, the rules in `route.ts` beside it. Each request is logged in `ai_request_logs`.
 
+| Prompt | Tier | Default model |
+|--------|------|---------------|
+| Summary, or a short chat message (150 tokens or less) | cheap | Claude Haiku 5.5 |
+| Ordinary chat | balanced | Claude Sonnet 5.6 |
+| Code, or a very long prompt (over 30,000 tokens) | strong | Claude Opus 5.6 |
+
+Without `ANTHROPIC_API_KEY` each tier uses its Groq model instead. To change a tier, set `ROUTER_CHEAP_MODEL`, `ROUTER_BALANCED_MODEL` or `ROUTER_STRONG_MODEL` to a model id from `models.ts`, or to `local`.
+
+**Fallback.** A cheap answer is checked before it is shown. If it failed, was refused, took over 20 seconds, came back empty, cut off, repetitive, far too short, or opens by giving up ("I'm not sure", "As an AI..."), it is thrown away and the question goes to `ROUTER_FALLBACK_MODEL` (default: the balanced tier). Both calls are logged: the cheap row says why in `error_message`, the retry row has `route_reason = 'fallback'`. Set `ROUTER_FALLBACK=off` to stream cheap answers straight through with no check.
+
+**Local model.** Any OpenAI-compatible server works (Ollama, LM Studio, vLLM). Set `ROUTER_LOCAL_BASE_URL` (for Ollama, `http://localhost:11434/v1`) and `ROUTER_LOCAL_MODEL`, then `ROUTER_CHEAP_MODEL=local`. It is logged at no cost. A server on your own PC is only reachable from Vercel if you expose it, for example through a tunnel; keep a key on it (`ROUTER_LOCAL_API_KEY`) if you do.
+
 ## 🔌 MCP Server
 
 `/api/mcp` lets Claude use your VIVK data. It is part of the Next.js app, so there is nothing extra to run or host. It uses the official TypeScript MCP SDK over stateless Streamable HTTP.

@@ -77,7 +77,10 @@ export default function AdminChatPage() {
     const handle = (event: any) => {
       if (event.type === 'chat') setChatId(event.id)
       else if (event.type === 'route') {
-        route = `${event.model} · ${event.reason === 'manual' ? 'picked by you' : `auto: ${event.task}, by ${event.reason}`}`
+        route = `${event.model} · ${
+          event.reason === 'manual' ? 'picked by you'
+            : event.reason === 'fallback' ? 'retried after a weak quick answer'
+            : `auto: ${event.task}, by ${event.reason}`}`
         updateAnswer(m => ({ ...m, meta: route }))
       } else if (event.type === 'text') updateAnswer(m => ({ ...m, content: m.content + event.text }))
       else if (event.type === 'done') {
