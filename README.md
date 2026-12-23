@@ -187,12 +187,16 @@ The token is derived from `MCP_TOKEN_SECRET` and a version number, so it is neve
 
 Claude connects from the internet, so the site must be deployed on a public HTTPS URL. `localhost` will not work here.
 
-1. In Claude, open **Connectors**, then **Add custom connector**. On Team and Enterprise plans only an Owner can do this, and everyone in the organization would share your token, so use a personal account.
-2. Server URL: `https://www.vivk.in/api/mcp`. Copy it from `/admin/mcp`; a URL that redirects may lose the token.
-3. Choose **API key**, paste the token and send it as **Authorization: Bearer**. If the dialog has no API key option, choose **No sign-in** and add a request header named `authorization` with the value `Bearer <token>`.
-4. Click **Add**, then enable the connector in a chat.
+Claude signs in with OAuth, which the app serves itself (`src/lib/mcp/oauth.ts`): discovery at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, client registration at `/api/oauth/register`, consent at `/admin/oauth/authorize` (needs the admin login) and tokens at `/api/oauth/token`. It is stateless, so it needs no tables. Codes and refresh tokens are single-use when Upstash Redis is set. Without Redis, a code expires in 5 minutes and can only be redeemed with its PKCE verifier, but a refresh token stays reusable until it expires (30 days) or you click Regenerate token, so set Redis in production. Registration and token exchange are rate-limited per IP.
 
-After regenerating the token, remove the connector and add it again, because Claude cannot edit saved credentials.
+1. In Claude, open **Customize > Connectors**, then **Add custom connector**. On Team and Enterprise plans everyone in the organization would reach your data, so use a personal account.
+2. Server URL: `https://www.vivk.in/api/mcp`. Copy it from `/admin/mcp`, because the URL must match the host exactly. Leave the OAuth client ID and secret empty.
+3. Click **Add**, then **Connect**. Claude opens `/admin/oauth/authorize`; sign in to the admin panel if asked and click **Allow**.
+4. Enable the connector in a chat.
+
+**Regenerate token** on `/admin/mcp` revokes the static token and every OAuth token. Connect again afterwards.
+
+The static token still works wherever a client can send a header: Claude Code (below), or Claude's **Request headers** option (a beta that not every account has: choose **No sign-in**, header `authorization`, value `Bearer <token>`).
 
 ### Test it locally
 

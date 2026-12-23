@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { isAdminLoginBlocked, recordAdminLoginFailure } from '@/lib/admin'
-import { authenticateMcp } from '@/lib/mcp/token'
+import { authenticateMcpRequest, resourceMetadataUrl, urlsFor } from '@/lib/mcp/oauth'
 import { createMcpServer } from '@/lib/mcp/server'
 
 export const runtime = 'nodejs'
@@ -15,11 +15,13 @@ function rpcError(status: number, message: string, headers?: Record<string, stri
 }
 
 // POST /api/mcp - MCP over Streamable HTTP for the admin account. The middleware lets this path
-// through without a session; the bearer token checked here is its only way in.
+// through without a session; the bearer token checked here (the static MCP token, or an OAuth
+// access token from /api/oauth/token) is its only way in.
 export async function POST(request: NextRequest) {
+  const urls = urlsFor(request.url)
   let owner
   try {
-    owner = await authenticateMcp(request.headers.get('authorization'))
+    owner = await authenticateMcpRequest(request.headers.get('authorization'), urls)
   } catch (error) {
     console.error('MCP authentication error:', error)
     return rpcError(503, 'Temporarily unavailable')
@@ -30,7 +32,10 @@ export async function POST(request: NextRequest) {
     const key = `mcp:${request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown'}`
     if (await isAdminLoginBlocked([key])) return rpcError(429, 'Too many failed attempts', { 'Retry-After': '900' })
     await recordAdminLoginFailure([key])
-    return rpcError(401, 'Unauthorized', { 'WWW-Authenticate': 'Bearer' })
+    // resource_metadata tells Claude where to start OAuth sign-in
+    return rpcError(401, 'Unauthorized', {
+      'WWW-Authenticate': `Bearer resource_metadata="${resourceMetadataUrl(urls)}", scope="mcp"`,
+    })
   }
 
   // Browsers send Origin; refusing unknown ones blocks DNS rebinding and other sites' pages
