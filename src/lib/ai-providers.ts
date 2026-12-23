@@ -50,9 +50,9 @@ export const AI_PROVIDERS: Record<AIProvider, AIProviderConfig> = {
   anthropic: {
     name: 'Anthropic Claude',
     models: {
-      free: process.env.ANTHROPIC_MODEL_FREE || 'claude-3-haiku-20240307',
-      pro: process.env.ANTHROPIC_MODEL_PRO || 'claude-3-5-sonnet-20241022',
-      business: process.env.ANTHROPIC_MODEL_BUSINESS || 'claude-3-5-sonnet-20241022'
+      free: process.env.ANTHROPIC_MODEL_FREE || 'claude-haiku-5-5',
+      pro: process.env.ANTHROPIC_MODEL_PRO || 'claude-sonnet-5-6',
+      business: process.env.ANTHROPIC_MODEL_BUSINESS || 'claude-sonnet-5-6'
     },
     maxTokens: {
       free: 1024,
@@ -89,6 +89,19 @@ export const AI_PROVIDERS: Record<AIProvider, AIProviderConfig> = {
     },
     systemPrompt: "You are VIVK (Virtual Intelligent Versatile Knowledge), an AI assistant built specifically for the Indian market. You are helpful, knowledgeable, and understand Indian context, culture, and business practices. Provide clear, accurate, and culturally relevant responses."
   }
+}
+
+// Current Claude models think before answering unless told otherwise, and thinking counts
+// towards max_tokens, so it is kept to a minimum to leave the limit for the reply.
+// Models not listed (e.g. set through ANTHROPIC_MODEL_*) use their own defaults, because
+// older models reject these fields. Typed loosely: SDK 0.32 predates both fields but sends them as is.
+const CLAUDE_REQUEST_OPTIONS: Record<string, Record<string, unknown>> = {
+  'claude-sonnet-5-6': { output_config: { effort: 'low' } }, // thinking cannot be turned off
+  'claude-haiku-5-5': { thinking: { type: 'disabled' } },
+}
+
+export function getClaudeRequestOptions(model: string): Record<string, unknown> {
+  return CLAUDE_REQUEST_OPTIONS[model] ?? {}
 }
 
 // Get current provider from environment
@@ -140,6 +153,13 @@ class AnthropicService implements AIService {
     this.client = new Anthropic({ apiKey, maxRetries: 0 })
   }
 
+  // Claude's safety classifiers can decline a request with HTTP 200 and this stop reason
+  private assertNotRefused(stopReason: string | null) {
+    if (stopReason === 'refusal') {
+      throw new Error('AI model declined to answer (stop reason: refusal)')
+    }
+  }
+
   private formatMessages(messages: Message[]): Anthropic.MessageParam[] {
     return messages.map(message => ({
       role: message.role === 'user' ? 'user' : 'assistant',
@@ -166,8 +186,11 @@ class AnthropicService implements AIService {
       model,
       max_tokens: maxTokens,
       messages: claudeMessages,
-      system: config.systemPrompt
+      system: config.systemPrompt,
+      ...getClaudeRequestOptions(model)
     })
+
+    this.assertNotRefused(response.stop_reason)
 
     const textContent = response.content
       .filter(block => block.type === 'text')
@@ -175,7 +198,7 @@ class AnthropicService implements AIService {
       .join('')
 
     if (!textContent) {
-      throw new Error('No text content in AI response')
+      throw new Error(`No text content in AI response (stop reason: ${response.stop_reason})`)
     }
 
     return textContent
@@ -201,13 +224,26 @@ class AnthropicService implements AIService {
       max_tokens: maxTokens,
       messages: claudeMessages,
       system: config.systemPrompt,
+      ...getClaudeRequestOptions(model),
       stream: true
     })
 
+    let hasText = false
+    let stopReason: string | null = null
+
     for await (const chunk of stream) {
       if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
+        if (chunk.delta.text) hasText = true
         yield chunk.delta.text
+      } else if (chunk.type === 'message_delta') {
+        stopReason = chunk.delta.stop_reason
       }
+    }
+
+    // Without these checks the caller would save a blank or cut-off reply
+    this.assertNotRefused(stopReason)
+    if (!hasText) {
+      throw new Error(`No text content in AI response (stop reason: ${stopReason})`)
     }
   }
 
