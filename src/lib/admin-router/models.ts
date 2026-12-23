@@ -2,7 +2,8 @@
 // platform.claude.com and console.groq.com/docs/models); update them here when they change.
 // Logged costs are stored per request, so changing a price does not rewrite history.
 
-export type RouterProvider = 'anthropic' | 'groq'
+// 'local' is any OpenAI-compatible server (Ollama, LM Studio, vLLM), set up through env
+export type RouterProvider = 'anthropic' | 'groq' | 'local'
 
 interface Price {
   input: number
@@ -25,8 +26,26 @@ export const ROUTER_MODELS: RouterModel[] = [
   { id: 'openai/gpt-oss-20b', name: 'GPT-OSS 20B (Groq)', provider: 'groq', input: 0.17, output: 0.36 },
 ]
 
+// Use "local" in ROUTER_*_MODEL to mean this model
+export const LOCAL_ALIAS = 'local'
+
+/** The local model from ROUTER_LOCAL_BASE_URL and ROUTER_LOCAL_MODEL, or undefined when not set up */
+export function getLocalModel(): RouterModel | undefined {
+  const id = process.env.ROUTER_LOCAL_MODEL?.trim()
+  if (!id || !process.env.ROUTER_LOCAL_BASE_URL?.trim()) return undefined
+  // Runs on your own machine, so it costs nothing per token
+  return { id, name: `Local: ${id}`, provider: 'local', input: 0, output: 0 }
+}
+
+/** Cloud models plus the local one when it is set up */
+export function getRouterModels(): RouterModel[] {
+  const local = getLocalModel()
+  return local ? [...ROUTER_MODELS, local] : ROUTER_MODELS
+}
+
 export function getRouterModel(id: string): RouterModel | undefined {
-  return ROUTER_MODELS.find(m => m.id === id)
+  if (id === LOCAL_ALIAS) return getLocalModel()
+  return getRouterModels().find(m => m.id === id)
 }
 
 export function calculateCost(model: RouterModel, inputTokens: number, outputTokens: number): number {

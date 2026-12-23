@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withOwner } from '@/lib/admin-area/owner'
 import { getChat, listChats } from '@/lib/admin-area/chats'
-import { configuredProviders, ROUTER_MODELS, runRouter } from '@/lib/admin-router'
+import { configuredProviders, getRouterModels, runRouter } from '@/lib/admin-router'
 import { conversationDb, messageDb } from '@/lib/db'
 import { ConversationCacheService } from '@/lib/redis'
 
@@ -29,7 +29,7 @@ export async function GET() {
     const configured = configuredProviders()
     return NextResponse.json({
       chats: await listChats(owner.id),
-      models: ROUTER_MODELS.map(({ id, name, provider, input, output }) => ({ id, name, input, output, available: configured.includes(provider) })),
+      models: getRouterModels().map(({ id, name, provider, input, output }) => ({ id, name, input, output, available: configured.includes(provider) })),
     })
   })
 }

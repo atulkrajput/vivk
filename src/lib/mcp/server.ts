@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Owner } from '@/lib/admin-area/owner'
 import { getChat, pageMessages, searchChats } from '@/lib/admin-area/chats'
 import { listNotes, NOTE_BODY_MAX, NOTE_TITLE_MAX, saveNote } from '@/lib/admin-area/notes'
-import { askRouter, ROUTER_MODELS, RouterError } from '@/lib/admin-router'
+import { askRouter, getRouterModels, RouterError } from '@/lib/admin-router'
 
 function json(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] }
@@ -81,7 +81,7 @@ export function createMcpServer(owner: Owner): McpServer {
     description: 'Send one prompt through the VIVK model router and return the answer. Costs money on the owner\'s provider account. No chat is saved. Leave model out to let the router choose.',
     inputSchema: {
       prompt: z.string().trim().min(1).max(100_000),
-      model: z.enum(ROUTER_MODELS.map(m => m.id) as [string, ...string[]]).optional(),
+      model: z.enum(getRouterModels().map(m => m.id) as [string, ...string[]]).optional(),
     },
     // Not marked read-only because each call spends money, so clients should ask first
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
