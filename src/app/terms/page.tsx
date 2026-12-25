@@ -5,6 +5,7 @@ import type { Metadata } from 'next'
 export const metadata: Metadata = {
   title: 'Terms of Service — VIVK',
   description: 'VIVK Terms of Service. Read the terms and conditions for using the VIVK AI workspace platform.',
+  alternates: { canonical: '/terms' },
 }
 
 export default function TermsOfServicePage() {
