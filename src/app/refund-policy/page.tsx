@@ -5,6 +5,7 @@ import type { Metadata } from 'next'
 export const metadata: Metadata = {
   title: 'Payment & Refund Policy — VIVK',
   description: 'VIVK Payment and Refund Policy. Understand our billing, cancellation, and refund procedures.',
+  alternates: { canonical: '/refund-policy' },
 }
 
 export default function RefundPolicyPage() {
